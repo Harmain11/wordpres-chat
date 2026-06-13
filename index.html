@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>OpenAI Chatbot</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background-color: #f5f5f5;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      margin: 0;
+    }
+
+    .chatbox {
+      width: 400px;
+      background: white;
+      border-radius: 10px;
+      box-shadow: 0 0 15px rgba(0, 0, 0, 0.2);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .chatlogs {
+      padding: 15px;
+      height: 400px;
+      overflow-y: scroll;
+      border-bottom: 1px solid #ccc;
+    }
+
+    .chatlogs .user,
+    .chatlogs .bot {
+      margin-bottom: 15px;
+      line-height: 1.4;
+    }
+
+    .chatlogs .user {
+      text-align: right;
+      color: #333;
+    }
+
+    .chatlogs .bot {
+      text-align: left;
+      color: #0077cc;
+    }
+
+    .chat-form {
+      display: flex;
+      border-top: 1px solid #ccc;
+    }
+
+    .chat-form input {
+      flex: 1;
+      padding: 10px;
+      border: none;
+      font-size: 16px;
+    }
+
+    .chat-form button {
+      padding: 10px 15px;
+      background-color: #0077cc;
+      color: white;
+      border: none;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div class="chatbox">
+    <div class="chatlogs" id="chatlogs"></div>
+    <div class="chat-form">
+      <input type="text" id="user-input" placeholder="Type your message..." />
+      <button onclick="sendMessage()">Send</button>
+    </div>
+  </div>
+
+  <script>
+    const REDACTED_SECRET_ASSIGNMENT =REDACTED_SECRET
+    const ASSISTANT_ID = "asst_kQyoA1qd3Dp53Fh1vlkIWBcQ";
+    let threadId = null;
+
+    async function sendMessage() {
+      const input = document.getElementById("user-input");
+      const message = input.value.trim();
+      if (!message) return;
+
+      appendMessage("user", message);
+      input.value = "";
+
+      try {
+        // Step 1: Create a thread if not exists
+        if (!threadId) {
+          const threadRes = await fetch("https://api.openai.com/v1/threads", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${API_KEY}`,
+              "Content-Type": "application/json"
+            }
+          });
+          const threadData = await threadRes.json();
+          if (!threadData.id) throw new Error("Thread creation failed.");
+          threadId = threadData.id;
+        }
+
+        // Step 2: Send user's message to thread
+        const messageRes = await fetch(`https://api.openai.com/v1/threads/${threadId}/messages`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${API_KEY}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ role: "user", content: message })
+        });
+        if (!messageRes.ok) throw new Error("Failed to send message.");
+
+        // Step 3: Start assistant run
+        const runRes = await fetch(`https://api.openai.com/v1/threads/${threadId}/runs`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${API_KEY}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ assistant_id: ASSISTANT_ID })
+        });
+        const runData = await runRes.json();
+        if (!runData.id) throw new Error("Assistant run failed.");
+        const runId = runData.id;
+
+        // Step 4: Poll for run completion
+        let status = "queued";
+        while (status !== "completed" && status !== "failed") {
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          const checkRes = await fetch(`https://api.openai.com/v1/threads/${threadId}/runs/${runId}`, {
+            headers: { Authorization: `Bearer ${API_KEY}` }
+          });
+          const checkData = await checkRes.json();
+          status = checkData.status;
+        }
+
+        // Step 5: Get the assistant's reply
+        const messagesRes = await fetch(`https://api.openai.com/v1/threads/${threadId}/messages`, {
+          headers: { Authorization: `Bearer ${API_KEY}` }
+        });
+        const messagesData = await messagesRes.json();
+
+        const sorted = messagesData.data.sort((a, b) => b.created_at - a.created_at);
+        const assistantReply = sorted.find(m => m.role === "assistant");
+
+        if (assistantReply && assistantReply.content && assistantReply.content[0].text) {
+          appendMessage("bot", assistantReply.content[0].text.value);
+        } else {
+          appendMessage("bot", "⚠️ No reply from assistant.");
+        }
+
+      } catch (error) {
+        console.error("Error:", error);
+        appendMessage("bot", `❌ Error: ${error.message}`);
+      }
+    }
+
+    function appendMessage(sender, text) {
+      const logs = document.getElementById("chatlogs");
+      const msg = document.createElement("div");
+      msg.className = sender;
+      msg.textContent = text;
+      logs.appendChild(msg);
+      logs.scrollTop = logs.scrollHeight;
+    }
+  </script>
+</body>
+</html>
